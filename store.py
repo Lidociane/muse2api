@@ -424,7 +424,8 @@ class Store:
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
                      exclude_ids: set[str] | list[str] | None = None,
-                     record_use: bool = True, kind: str | None = None) -> dict | None:
+                     record_use: bool = True, kind: str | None = None,
+                     ignore_daily_limit: bool = False) -> dict | None:
         """选择可用账号：视频任务自动跳过处于 24h 额度冷却的账号，并优先按 24h 已出片数最少均摊负载。
         exclude_ids: 需要排除的账号 ID 集合（例如正在被其他并发线程占用或本次已尝试失败的账号）。"""
         with _LOCK:
@@ -444,6 +445,13 @@ class Store:
                 elif len(live) > 1:
                     live = [a for a in live if a["id"] != exclude_id] or live
 
+            # 用量自控：按账号最近 24h 的任务数过滤（MUSE2API_ACCOUNT_DAILY_LIMIT）
+            daily_limit = 0 if ignore_daily_limit else int(getattr(self.cfg, "account_daily_limit", 0) or 0)
+            if daily_limit > 0:
+                live = [a for a in live if len(self._usage_window(a, now)) < daily_limit]
+                if not live:
+                    return None
+
             is_video = (kind == "video")
             if is_video:
                 ready = [a for a in live if a.get("ok") is not False and (a.get("video_cooldown_until") or 0) <= now]
@@ -459,6 +467,7 @@ class Store:
                             if record_use:
                                 a["last_used"] = now
                                 a["use_count"] = a.get("use_count", 0) + 1
+                                self._note_use(a, now)
                                 _write(self.cfg.accounts_file, self.accounts)
                             return a
                 healthy = [a for a in live if a.get("ok") is not False]
@@ -479,8 +488,28 @@ class Store:
             if record_use:
                 acc["last_used"] = now
                 acc["use_count"] = acc.get("use_count", 0) + 1
+                self._note_use(acc, now)
                 _write(self.cfg.accounts_file, self.accounts)
             return acc
+
+    def _usage_window(self, account: dict, now: float | None = None) -> list:
+        """返回该账号最近 24h 的任务时间戳（顺带清理更早的记录）。"""
+        now = time.time() if now is None else now
+        ts = [t for t in (account.get("use_log") or [])
+              if isinstance(t, (int, float)) and t > now - 86400]
+        account["use_log"] = ts
+        return ts
+
+    def _note_use(self, account: dict, now: float):
+        ts = self._usage_window(account, now)
+        ts.append(now)
+        account["use_log"] = ts
+
+    def total_daily_usage(self, now: float | None = None) -> int:
+        """最近 24h 所有账号合计任务数（全局用量上限用）。"""
+        now = time.time() if now is None else now
+        with _LOCK:
+            return sum(len(self._usage_window(a, now)) for a in self.accounts)
 
     def touch_keepalive(self, aid: str, ok: bool | None = True, note: str = ""):
         """ok=None 仅记录未确认的检测；保留上次账号状态、成功保活时间和有效期。"""

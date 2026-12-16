@@ -80,7 +80,8 @@ BUSY_RETRY_MIN_REMAINING = max(0.0, float(os.environ.get("MUSE2API_BUSY_RETRY_MI
 # While muse.ai is overloaded a failed video turn costs 6-7 minutes before it says so.
 # For a while after any overload reply, video tasks run on two accounts at once and the
 # first finished video wins; the other attempt is cancelled.
-VIDEO_HEDGE = os.environ.get("MUSE2API_VIDEO_HEDGE", "1") != "0"
+# 保守默认：关闭视频双账号并行对冲，避免单任务同时消耗两个账号额度。
+VIDEO_HEDGE = os.environ.get("MUSE2API_VIDEO_HEDGE", "0") != "0"
 VIDEO_HEDGE_WINDOW = max(0.0, float(os.environ.get("MUSE2API_VIDEO_HEDGE_WINDOW", "1200")))
 VIDEO_HEDGE_LEASE_TIMEOUT = max(0.1, float(os.environ.get("MUSE2API_VIDEO_HEDGE_LEASE_TIMEOUT", "5")))
 _OVERLOAD_LOCK = threading.Lock()
@@ -156,11 +157,14 @@ class ConcurrencyLock:
     由 CFG.max_concurrency 限制最大并发槽位；
     同时提供与标准 Lock 兼容的 acquire / release / locked 接口，
     确保向下兼容历史单锁断言与管理端操作。"""
-    def __init__(self, limit: int = 2):
+    def __init__(self, limit: int = 2, min_interval: float = 0.0):
         self.limit = max(1, limit)
         self._sem = threading.Semaphore(self.limit)
         self._count_lock = threading.Lock()
         self._active_count = 0
+        self._min_interval = max(0.0, float(min_interval or 0.0))
+        self._last_start = 0.0
+        self._pace_lock = threading.Lock()
 
     def acquire(self, blocking: bool = True, timeout: float | None = -1) -> bool:
         if timeout is None:
@@ -172,6 +176,13 @@ class ConcurrencyLock:
         if ok:
             with self._count_lock:
                 self._active_count += 1
+            # 自控节奏：阻塞式申请时，保证两次生成开始之间至少间隔 min_interval 秒
+            if blocking and self._min_interval > 0:
+                with self._pace_lock:
+                    gap = self._min_interval - (time.monotonic() - self._last_start)
+                    if gap > 0:
+                        time.sleep(gap)
+                    self._last_start = time.monotonic()
         return ok
 
     def release(self):
@@ -206,6 +217,10 @@ class AccountPoolManager:
         deadline = None if timeout is None else time.monotonic() + timeout
         extra = set(extra_exclude or ())
         with self.cond:
+            if record_use:
+                gl = int(getattr(self.store.cfg, "global_daily_limit", 0) or 0)
+                if gl > 0 and self.store.total_daily_usage() >= gl:
+                    raise MuseQuotaExhaustedError(f"已达到全局每日任务上限 {gl}，请稍后再试")
             while True:
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
@@ -238,6 +253,10 @@ class AccountPoolManager:
                 live = [a for a in self.store.accounts if a.get("enabled", True) and a.get("cookies")]
                 if not live:
                     raise MuseAuthError("没有可用账号，请先在管理页面导入 cookie")
+                adl = int(getattr(self.store.cfg, "account_daily_limit", 0) or 0)
+                if adl > 0 and not account_id:
+                    if all(len(self.store._usage_window(a)) >= adl for a in live):
+                        raise MuseQuotaExhaustedError(f"所有可用账号均已达到每日任务上限 {adl}，请稍后再试")
                 if not account_id and kind == "video" and not self.store.has_non_cooling_video_account(extra):
                     earliest = self.store.earliest_video_cooldown(extra)
                     if earliest and earliest > int(time.time()):
@@ -258,7 +277,7 @@ class AccountPoolManager:
             self.cond.notify_all()
 
 
-GEN_LOCK = ConcurrencyLock(limit=CFG.max_concurrency)
+GEN_LOCK = ConcurrencyLock(limit=CFG.max_concurrency, min_interval=CFG.min_interval)
 ACCOUNT_POOL = AccountPoolManager(store)
 IMAGE_TASK_LOCK = threading.Lock()
 QUEUE_POLICY = QueuePolicy(os.path.join(CFG.data_dir, "generation-queue.json"))
@@ -2004,7 +2023,7 @@ async def chat_completions(req: ChatRequest, response: Response = None, _=Depend
     timeout = int(req.timeout or CFG.chat_timeout)
     acc = store.pick_account(rotate=True)
     if not acc:
-        raise HTTPException(400, "没有可用账号，请先在管理页面导入 cookie")
+        raise HTTPException(400, "没有可用账号（或全部账号已达每日任务上限），请检查管理页面")
 
     cid = "chatcmpl-" + uuid.uuid4().hex[:24]
     created = int(time.time())
@@ -2187,7 +2206,7 @@ async def responses_api(req: ResponsesRequest, response: Response = None, _=Depe
     timeout = int(req.timeout or CFG.chat_timeout)
     acc = store.pick_account(rotate=True)
     if not acc:
-        raise HTTPException(400, "没有可用账号，请先在管理页面导入 cookie")
+        raise HTTPException(400, "没有可用账号（或全部账号已达每日任务上限），请检查管理页面")
 
     rid = "resp_" + uuid.uuid4().hex[:24]
     mid = "msg_" + uuid.uuid4().hex[:24]
@@ -2339,7 +2358,7 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
     model = resolve_model(req.model, default="muse-spark")
     acc = store.pick_account(rotate=True)
     if not acc:
-        raise HTTPException(400, "没有可用账号，请先在管理页面导入 cookie")
+        raise HTTPException(400, "没有可用账号（或全部账号已达每日任务上限），请检查管理页面")
 
     msg_id = "msg_" + uuid.uuid4().hex[:24]
     acc_id, cookies, expires = acc["id"], acc["cookies"], acc.get("cookies_exp")
@@ -2710,7 +2729,7 @@ def update_cookies(aid: str, payload: dict = Body(...), _=Depends(auth)):
 
 @app.post("/admin/relogin")
 def relogin(_=Depends(auth)):
-    acc = store.pick_account(rotate=True)
+    acc = store.pick_account(rotate=True, record_use=False, ignore_daily_limit=True)
     if not acc:
         raise HTTPException(400, "没有可用账号")
     try:
@@ -2774,7 +2793,7 @@ async def clear_account_cooldown(aid: str, _=Depends(auth)):
 async def query_any_quota(_=Depends(auth)):
     """用当前最久未用的可用账号查一次额度（同池账号共享同一 muse.ai 计划的
     通常只有一人使用时够用；多账号时建议按账号查）。"""
-    acc = store.pick_account(rotate=True)
+    acc = store.pick_account(rotate=True, record_use=False, ignore_daily_limit=True)
     if not acc:
         raise HTTPException(400, "没有可用账号")
     return await query_quota(acc["id"], _)
@@ -3224,7 +3243,7 @@ def get_keepalive_status(_=Depends(auth)):
 
 
 # ------------------------- 仓库实时更新检测、通知与一键在线升级 -------------------------
-REPO_SLUG = os.environ.get("MUSE2API_REPOSITORY", "czg86389-hub/muse2api")
+REPO_SLUG = os.environ.get("MUSE2API_REPOSITORY", "Lidociane/muse2api")
 if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", REPO_SLUG):
     raise ValueError("Invalid MUSE2API_REPOSITORY")
 REPO_REF = os.environ.get("MUSE2API_REPO_REF", "main")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 
@@ -62,6 +63,30 @@ def _detect_chromium() -> str:
     return configured or "chromium"
 
 
+def _detect_chrome_major() -> str:
+    """Chrome 主版本号，用于拼出非 headless 的常见 User-Agent。"""
+    explicit = os.environ.get("MUSE2API_CHROME_VERSION", "").strip()
+    if explicit:
+        return explicit.split(".")[0]
+    try:
+        import subprocess
+        exe = _detect_chromium()
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=8)
+        text = (out.stdout or "") + " " + (out.stderr or "")
+        m = re.search(r"(\d+)\.", text)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return "135"
+
+
+def _default_user_agent() -> str:
+    ver = _detect_chrome_major()
+    return ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{ver}.0.0.0 Safari/537.36")
+
+
 @dataclass
 class Config:
     base_dir: str = field(default_factory=lambda: _env("MUSE2API_HOME", _DEFAULT_BASE_DIR))
@@ -102,7 +127,25 @@ class Config:
     image_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_IMAGE_TIMEOUT", "240")))
     video_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_VIDEO_TIMEOUT", "600")))
     chat_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_CHAT_TIMEOUT", "300")))
-    max_concurrency: int = field(default_factory=lambda: max(1, int(_env("MUSE2API_CONCURRENCY", "8"))))
+    # 保守默认：单并发，避免多任务并行触发上游风控。
+    max_concurrency: int = field(default_factory=lambda: max(1, int(_env("MUSE2API_CONCURRENCY", "1"))))
+
+    # ---- 拟人指纹 / 节奏（自控 stealth）----
+    # 隐藏 headless / 自动化特征；覆盖 UA、语言、时区与 WebGL 指纹。
+    stealth: bool = field(default_factory=lambda: _env("MUSE2API_STEALTH", "1").strip() != "0")
+    timezone_name: str = field(default_factory=lambda: _env("MUSE2API_TIMEZONE", "Asia/Shanghai"))
+    locale: str = field(default_factory=lambda: _env("MUSE2API_LOCALE", "zh-CN"))
+    languages: str = field(default_factory=lambda: _env("MUSE2API_LANGUAGES", "zh-CN,zh,en"))
+    user_agent: str = field(
+        default_factory=lambda: _env("MUSE2API_USER_AGENT", "").strip() or _default_user_agent())
+    # 关键 UI 动作之间随机等待的下限/上限（秒）
+    pacing_min: float = field(default_factory=lambda: max(0.0, float(_env("MUSE2API_PACING_MIN", "0.8"))))
+    pacing_max: float = field(default_factory=lambda: max(0.0, float(_env("MUSE2API_PACING_MAX", "2.4"))))
+    # 两次生成开始之间的最小间隔秒数（0 = 不限制）
+    min_interval: float = field(default_factory=lambda: max(0.0, float(_env("MUSE2API_MIN_INTERVAL", "0"))))
+    # 用量自控：单账号最近 24h 最多任务数 / 全局最近 24h 最多任务数（0 = 不限制）
+    account_daily_limit: int = field(default_factory=lambda: max(0, int(_env("MUSE2API_ACCOUNT_DAILY_LIMIT", "0"))))
+    global_daily_limit: int = field(default_factory=lambda: max(0, int(_env("MUSE2API_DAILY_LIMIT", "0"))))
 
     # 参考图输入默认只允许调用方直接提供数据和公网 URL。
     # 仅可信单用户部署可显式设为 1 恢复服务器本地文件或私网抓取。

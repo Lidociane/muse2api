@@ -16,6 +16,7 @@ import http.client
 import ipaddress
 import mimetypes
 import math
+import random
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -383,10 +384,12 @@ class MuseEngine:
             args = [
                 self.cfg.chromium,
                 "--headless=new", "--no-sandbox", "--disable-gpu",
+                "--disable-blink-features=AutomationControlled",
                 "--disable-dev-shm-usage", "--disable-background-networking",
                 "--no-first-run", "--no-default-browser-check",
                 "--autoplay-policy=no-user-gesture-required",
-                "--window-size=1440,2400",
+                f"--lang={getattr(self.cfg, 'locale', 'zh-CN')}",
+                "--window-size=1920,1080",
                 f"--remote-debugging-port={self.cfg.cdp_port}",
                 "--remote-allow-origins=*",
                 f"--user-data-dir={self.cfg.profile_dir}",
@@ -530,6 +533,124 @@ class MuseEngine:
                 self._download_dirs.discard(directory)
             local.download_dir = None
 
+    # ---------------- 拟人化：指纹 / 节奏 ----------------
+    _STEALTH_JS = r"""
+(() => {
+  try {
+    Object.defineProperty(Navigator.prototype, 'webdriver', {
+      get: () => false, configurable: true
+    });
+  } catch (e) {}
+  try {
+    const langs = __LANGS__;
+    Object.defineProperty(Navigator.prototype, 'languages', {
+      get: () => langs.slice(), configurable: true
+    });
+    Object.defineProperty(Navigator.prototype, 'language', {
+      get: () => langs[0], configurable: true
+    });
+  } catch (e) {}
+  try {
+    Object.defineProperty(Navigator.prototype, 'plugins', {
+      get: () => [], configurable: true
+    });
+  } catch (e) {}
+  try {
+    window.chrome = window.chrome || {};
+    window.chrome.runtime = window.chrome.runtime || {};
+    window.chrome.app = window.chrome.app || { isInstalled: false };
+  } catch (e) {}
+  try {
+    const origQuery = window.navigator.permissions && window.navigator.permissions.query;
+    if (origQuery) {
+      window.navigator.permissions.query = function (parameters) {
+        if (parameters && parameters.name === 'notifications') {
+          return Promise.resolve({ state: Notification.permission });
+        }
+        return origQuery.call(this, parameters);
+      };
+    }
+  } catch (e) {}
+  try {
+    const gl = WebGLRenderingContext.prototype;
+    const origGet = gl.getParameter;
+    gl.getParameter = function (p) {
+      if (p === 37445) return 'Intel Inc.';
+      if (p === 37446) return 'Intel Iris OpenGL Engine';
+      return origGet.call(this, p);
+    };
+    if (typeof WebGL2RenderingContext !== 'undefined') {
+      const gl2 = WebGL2RenderingContext.prototype;
+      const origGet2 = gl2.getParameter;
+      gl2.getParameter = function (p) {
+        if (p === 37445) return 'Intel Inc.';
+        if (p === 37446) return 'Intel Iris OpenGL Engine';
+        return origGet2.call(this, p);
+      };
+    }
+  } catch (e) {}
+})();
+"""
+
+    def _human_pause(self, lo: float | None = None, hi: float | None = None):
+        """随机等待，模拟真人操作节奏。双参数为 None 时读 MUSE2API_PACING_MIN/MAX。"""
+        if lo is None:
+            lo = getattr(self.cfg, "pacing_min", 0.0)
+        if hi is None:
+            hi = getattr(self.cfg, "pacing_max", 0.0)
+        lo = max(0.0, float(lo or 0.0))
+        hi = max(lo, float(hi or 0.0))
+        if hi <= 0 and lo <= 0:
+            return
+        time.sleep(random.uniform(lo, hi))
+
+    def _stealth_script(self) -> str:
+        langs = [x.strip() for x in (getattr(self.cfg, "languages", "") or "zh-CN").split(",") if x.strip()]
+        if not langs:
+            langs = ["zh-CN"]
+        return self._STEALTH_JS.replace("__LANGS__", json.dumps(langs))
+
+    def _apply_stealth(self, page):
+        """把隐藏自动化特征和 UA/语言/时区覆写到新页面（在任何导航之前）。"""
+        if not getattr(self.cfg, "stealth", True):
+            return
+        cfg = self.cfg
+        ua = getattr(cfg, "user_agent", "") or ""
+        if ua:
+            try:
+                page.send("Emulation.setUserAgentOverride", {
+                    "userAgent": ua,
+                    "acceptLanguage": getattr(cfg, "languages", "") or "zh-CN,zh,en",
+                    "platform": "Win32",
+                })
+            except Exception as e:  # noqa: BLE001
+                log.warning("设置 UA 失败（继续）: %s", e)
+        tz = getattr(cfg, "timezone_name", "") or ""
+        if tz:
+            try:
+                page.send("Emulation.setTimezoneOverride", {"timezoneId": tz})
+            except Exception as e:  # noqa: BLE001
+                log.warning("设置时区失败（继续）: %s", e)
+        loc = getattr(cfg, "locale", "") or ""
+        if loc:
+            try:
+                page.send("Emulation.setLocaleOverride", {"locale": loc})
+            except Exception as e:  # noqa: BLE001
+                log.warning("设置语言失败（继续）: %s", e)
+        try:
+            w = random.randint(1880, 1960)
+            h = random.randint(980, 1080)
+            page.send("Emulation.setDeviceMetricsOverride", {
+                "width": w, "height": h, "deviceScaleFactor": 1, "mobile": False,
+            })
+        except Exception:
+            pass
+        try:
+            page.send("Page.addScriptToEvaluateOnNewDocument",
+                      {"source": self._stealth_script()})
+        except Exception as e:  # noqa: BLE001
+            log.warning("注入拟人脚本失败（继续）: %s", e)
+
     def _open_page(self, proxy: dict | None = None):
         """Create an isolated account context; never fall back to shared cookies."""
         if not self.browser:
@@ -569,6 +690,7 @@ class MuseEngine:
                 "behavior": "allow", "downloadPath": self._new_download_dir(),
                 "browserContextId": ctx_id,
             })
+            self._apply_stealth(page)
             return page
         except Exception:
             if page:
@@ -1164,6 +1286,7 @@ class MuseEngine:
         if login_wait > 20.0:
             first_wait = min(45.0, login_wait * 0.5)
             if self._wait_ws_ready(page, timeout=first_wait):
+                self._human_pause(0.4, 1.2)
                 self.current_acc_id = account_id
                 return page
             try:
@@ -1183,9 +1306,11 @@ class MuseEngine:
                 except Exception:
                     pass
                 if self._wait_ws_ready(page, timeout=rest_wait):
+                    self._human_pause(0.4, 1.2)
                     self.current_acc_id = account_id
                     return page
         elif self._wait_ws_ready(page, timeout=login_wait):
+            self._human_pause(0.4, 1.2)
             self.current_acc_id = account_id
             return page
         try:
@@ -1479,7 +1604,7 @@ class MuseEngine:
             })()""")
         except Exception:
             pass
-        time.sleep(0.1)
+        self._human_pause(0.15, 0.5)
 
         rect = self.page.js(
             "(function(){var t=document.querySelector('textarea');if(!t)return null;"
@@ -1493,7 +1618,7 @@ class MuseEngine:
             self.page.send("Input.dispatchMouseEvent",
                            {"type": t, "x": c["x"], "y": c["y"],
                             "button": "left", "clickCount": 1})
-        time.sleep(0.1)
+        self._human_pause(0.15, 0.5)
 
         # 触发 React 18 原型 setter 以及 input/change 事件以同步发送按钮状态
         # （对于 DeepSeek/Codex 等 100KB+ 超长上下文，直接走原型 setter 仅需 <1s，避免 Input.insertText 逐字注入卡死）
@@ -1510,6 +1635,9 @@ class MuseEngine:
         if not val_len and len(prompt) < 500:
             self.page.send("Input.insertText", {"text": prompt})
             self.page.js(_SETTER_JS % json.dumps(prompt))
+
+        # 拟人节奏：写完提示词后停顿一下再点发送
+        self._human_pause(0.4, 1.3)
 
         # 等待发送按钮就绪并点击
         clicked = "no-button"
