@@ -12,7 +12,7 @@
 | `MUSE2API_MIN_INTERVAL` | 0 | 两次生成开始之间的最小间隔（秒），0=不限；建议 3~10 |
 | `MUSE2API_ACCOUNT_DAILY_LIMIT` | 0 | 单账号最近 24h 最多任务数，0=不限；建议 10~20 |
 | `MUSE2API_DAILY_LIMIT` | 0 | 全局最近 24h 最多任务数，0=不限 |
-| `MUSE2API_FIRST_TOKEN_TIMEOUT` | 90 | 对话首字等待上限（秒）；最少 5，超过 `CHAT_TIMEOUT` 时按后者取值；非法值回落 90 |
+| `MUSE2API_FIRST_TOKEN_TIMEOUT` | 90 | 对话首字等待上限（秒）；配置值最少 5，实际等待按 `CHAT_TIMEOUT`/请求 timeout 夹取；非法或非有限值回落 90 |
 
 实现：
 - `app.py` `ConcurrencyLock`：阻塞式获取生成槽位时执行 `MUSE2API_MIN_INTERVAL` 节流；

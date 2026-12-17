@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import math
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -59,6 +60,8 @@ def _env_float(key: str, default: float, minimum: float | None = None,
     try:
         value = float(raw) if raw else float(default)
     except (TypeError, ValueError):
+        value = float(default)
+    if not math.isfinite(value):
         value = float(default)
     if minimum is not None:
         value = max(minimum, value)
@@ -158,12 +161,9 @@ class Config:
     video_timeout: int = field(default_factory=lambda: _env_int("MUSE2API_VIDEO_TIMEOUT", 600, 1))
     chat_timeout: int = field(default_factory=lambda: _env_int("MUSE2API_CHAT_TIMEOUT", 300, 1))
     # Muse 网页助手（含后台检索）吐首字可能较慢；40s 太紧，默认放宽到 90s（自控可调）
-    # 不能超过 chat_timeout：取两者较小值，避免等待上限互相矛盾
+    # 配置值最少 5 秒；实际等待在 engine 里按本次对话总超时（可能更短）夹取
     first_token_timeout: int = field(
-        default_factory=lambda: min(
-            _env_int("MUSE2API_FIRST_TOKEN_TIMEOUT", 90, 5),
-            _env_int("MUSE2API_CHAT_TIMEOUT", 300, 1),
-        ))
+        default_factory=lambda: _env_int("MUSE2API_FIRST_TOKEN_TIMEOUT", 90, 5))
     # 保守默认：单并发，避免多任务并行触发上游风控。
     max_concurrency: int = field(default_factory=lambda: _env_int("MUSE2API_CONCURRENCY", 1, 1))
 

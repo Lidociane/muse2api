@@ -39,6 +39,28 @@ from proxy import HTTPProxyRelay, request_proxy_context
 
 log = logging.getLogger("muse2api")
 
+
+def _effective_first_token_timeout(cfg_value, total_timeout) -> float:
+    """首字等待上限：配置值最少 5s，且不超过本次对话总超时。"""
+    raw = 90.0 if cfg_value is None else float(cfg_value)
+    if not math.isfinite(raw):
+        raw = 90.0
+    raw = max(5.0, raw)
+    try:
+        total = float(total_timeout)
+    except (TypeError, ValueError):
+        total = 300.0
+    if not math.isfinite(total) or total <= 0:
+        total = 300.0
+    return min(raw, total)
+
+
+def _vm_connect_limit(first_token_timeout: float) -> float:
+    """云端 VM 卡死判定的起点秒数：恒早于首字截止时间。"""
+    limit = min(max(14.0, first_token_timeout * 0.75), first_token_timeout * 0.9)
+    return max(0.0, limit)
+
+
 ATT_SEL = '[data-testid^="hatch-chat-attachment-presentation-"]'
 # 参考素材上限对齐 muse.ai 网页端（maxFilesPerUpload=10 / maxFileSize=40 MiB /
 # maxVideoDurationSeconds=120）。常量名沿用 *_IMAGES，但统计的是全部素材。
@@ -2300,13 +2322,11 @@ class MuseEngine:
 
         t_sent = time.time()
         deadline = t_sent + timeout
-        _raw_first = getattr(self.cfg, "first_token_timeout", None)
-        first_token_timeout = 90.0 if _raw_first is None else max(5.0, float(_raw_first))
-        # 首字等待不能超过本次对话的总超时
-        first_token_timeout = min(first_token_timeout, float(timeout))
+        first_token_timeout = _effective_first_token_timeout(
+            getattr(self.cfg, "first_token_timeout", None), timeout)
         first_token_deadline = min(deadline, t_sent + first_token_timeout)
         # 「Still sending / Connecting...」是云端 VM 卡死提示：允许慢检索后再判，且每秒只探一次页面
-        vm_connect_limit = max(14.0, first_token_timeout * 0.75)
+        vm_connect_limit = _vm_connect_limit(first_token_timeout)
         last_vm_probe = 0.0
         sent, last, stable = "", None, 0
         got_first = False
