@@ -19,6 +19,9 @@ with tempfile.TemporaryDirectory() as home:
     app = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = app
     spec.loader.exec_module(app)
+    # 独立于可能已被其他测试缓存的 config/CFG：显式开启对冲并给足并发槽位
+    app.VIDEO_HEDGE = True
+    app.GEN_LOCK = app.ConcurrencyLock(limit=4)
     for name in ("one", "two", "three"):
         app.store.add_account({"hatch_sess": name, "hatch_vml": name,
                                "hatch_native_auth_device": name}, name)
