@@ -2301,7 +2301,9 @@ class MuseEngine:
         t_sent = time.time()
         deadline = t_sent + timeout
         _raw_first = getattr(self.cfg, "first_token_timeout", None)
-        first_token_timeout = 40.0 if _raw_first is None else max(5.0, float(_raw_first))
+        first_token_timeout = 90.0 if _raw_first is None else max(5.0, float(_raw_first))
+        # 首字等待不能超过本次对话的总超时
+        first_token_timeout = min(first_token_timeout, float(timeout))
         first_token_deadline = min(deadline, t_sent + first_token_timeout)
         sent, last, stable = "", None, 0
         got_first = False
