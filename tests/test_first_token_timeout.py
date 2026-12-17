@@ -82,7 +82,10 @@ class FirstTokenTimeoutTests(unittest.TestCase):
         self.assertEqual(engine._effective_first_token_timeout(5, 300), 5.0)
         self.assertEqual(engine._effective_first_token_timeout(200, 100), 100.0)
         self.assertEqual(engine._effective_first_token_timeout("inf", 300), 90.0)
-        self.assertEqual(engine._effective_first_token_timeout(90, 0), 90.0)
+        self.assertEqual(engine._effective_first_token_timeout("abc", 300), 90.0)
+        self.assertEqual(engine._effective_first_token_timeout(90, 0), 0.0)
+        self.assertEqual(engine._effective_first_token_timeout(90, -5), 0.0)
+        self.assertEqual(engine._effective_first_token_timeout(90, "oops"), 0.0)
 
     def test_vm_connect_limit_always_before_first_token_deadline(self):
         for cap in (0.5, 1.0, 5.0, 10.0, 90.0, 300.0):

@@ -13,7 +13,8 @@ sys.path.insert(0, str(ROOT))
 
 with tempfile.TemporaryDirectory() as home:
     os.environ.update(MUSE2API_HOME=home, MUSE2API_PROFILE_ROOT=home,
-                      MUSE2API_KEY="test-only", MUSE2API_CONCURRENCY="4")
+                      MUSE2API_KEY="test-only", MUSE2API_CONCURRENCY="4",
+                      MUSE2API_VIDEO_HEDGE="1")
     spec = importlib.util.spec_from_file_location("video_hedge_candidate", ROOT / "app.py")
     app = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = app

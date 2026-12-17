@@ -51,6 +51,7 @@ def test_account_pool_manager():
     ]
     dummy_store = SimpleNamespace(
         accounts=dummy_accounts,
+        cfg=SimpleNamespace(global_daily_limit=0, account_daily_limit=0),
         get_account=lambda aid: next((a for a in dummy_accounts if a["id"] == aid), None),
         pick_account=lambda preferred_id=None, rotate=True, force_rotate=False, exclude_ids=None, record_use=True: next(
             (a for a in dummy_accounts if a["id"] not in (exclude_ids or set())), None
@@ -119,6 +120,7 @@ def test_parallel_generation_simulation():
 
     try:
         with patch("store._write", lambda *a, **k: None), \
+             patch.object(app, "GEN_LOCK", app.ConcurrencyLock(limit=2)), \
              patch.object(app.store, "mark", lambda *a, **k: None), \
              patch.object(app.engine, "start", return_value=None), \
              patch.object(app.engine, "generate", side_effect=fake_generate), \

@@ -38,15 +38,6 @@ Upload one product photo and get talking-head sales videos, story-style ad short
 ---
 
 
-## v1.6.17 升级事项
-
-- **适配 Muse Video 2 / Muse Image 2（Meta 2026-12-16 发布）**：Muse 网页已经换成新一代模型，视频单段 **4–30 秒**（实测 20 秒、30 秒原样出片，720P / 24fps / 原生音画同步），网关时长范围同步放开到 4–30 秒（超出自动收紧到边界）；`/v1/models` 新增官方模型名 `muse-video-2.0` / `muse-image-2.0`（另有 `muse-video-2` / `muse-image-2` 别名），与 `muse-video` / `muse-image` 走同一条网页通道（网页由助手自动路由，没有可切换的旧模型）。
-- **视频六种画幅**：`21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16` 都会写进生成指令。以前只认 `9:16` 与 `16:9`，传 `1:1` 等比例会出横屏；`size` 传 `1280x720` 这类像素尺寸时按最接近的比例处理。
-- **官方素材写法与视频编辑模式**：提示词可直接用 `@Image1` / `@Video1` / `@Audio1` 指代附件（按类型、按上传顺序编号；旧写法 `[图1]` / `[视频1]` 继续可用，附件对照同时列出两种写法）。`/v1/videos` 新增 `video_mode`：`edit` 按要求修改参考视频、**不续拍**（参考视频自动排到第一个附件，解决换人 / 换装后「不认原视频」）；`extend` 接着参考视频结尾往下拍。**只需更新服务，浏览器扩展（1.0.3）与油猴脚本（1.1.2）无需升级。**
-
-Muse Video 2 / Muse Image 2 support: 4–30 s video durations, official model ids `muse-video-2.0` / `muse-image-2.0`, all six aspect ratios (`21:9` … `9:16`) passed to the prompt, `@Image1` / `@Video1` / `@Audio1` reference tags, and a new `video_mode` (`edit` / `extend`) for `/v1/videos`. Update the service only; extension (`1.0.3`) and userscript (`1.1.2`) are unchanged.
-
-
 ## v1.6.16 升级事项
 
 - **滚动 24h 视频额度追踪、自动冷却与任务内无缝换号（#89）**：识别 `muse.ai` 滚动 24 小时视频额度耗尽提示并在 5~10 秒内快速失败（不再傻等 600 秒或误点预约生成）；基于最早出片时间戳智能计算账号视频冷却时长（30 分钟～6 小时阶梯递增，仅限制视频通道，不影响生图与对话），并在同一视频任务内自动换号继续生成；视频选号优先挑选 24h 出片数最少的健康账号，管理台支持查看 `⏳ 冷却` 倒计时、`24h视频` 计数及手动「解除视频冷却」。
@@ -96,8 +87,7 @@ Extension 1.0.3 requires a manual reload in every browser profile. Update checks
   - 支持 `url` 直链或 `b64_json` 两种返回格式，内置纯文本拒答秒级快速检测，杜绝队列死锁。
   - 图生图仅返回本次新生成的媒体：排除上传预览与历史附件，下载绑定选中的结果；参考图上传或提示词发送未确认时明确报错，不再静默返回原图。
 - 🎬 **文生视频 / 图生视频（Videos）**
-  - 原生对接 Muse Video 2（Meta 2026-12-16 发布）：单段 **4–30 秒**、720P / 24fps、原生音画同步，支持 `21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16` 六种画幅；模型名 `muse-video` 或官方名 `muse-video-2.0` 均可。
-  - 支持视频编辑（`video_mode: "edit"`，改参考视频不续拍）与续拍（`video_mode: "extend"`）；提示词可用官方写法 `@Image1` / `@Video1` / `@Audio1` 指代附件。
+  - 原生对接 Muse 顶配视频生成模型，可传递 5 秒 / 6 秒 / 8 秒 / 10 秒的时长请求（实际成片时长以 Muse 上游输出为准）及 `9:16` 竖屏 / `16:9` 横屏视频生成。
   - 支持上传单张首帧参考图，或通过 `images` 数组上传多张内容与风格参考图；多图模式以第一张作为主要起始画面。
   - 异步任务架构（`/v1/videos` 创建任务 + `/v1/videos/{task_id}` 状态轮询）。
   - 内置媒体资源服务 `/v1/media/{filename}`，自动持久化存储生成的 MP4 / WebP 资源。
@@ -105,7 +95,7 @@ Extension 1.0.3 requires a manual reload in every browser profile. Update checks
   - 基于 Chromium 原生 `Target.createBrowserContext` 隐身隔离容器，多任务在独立沙箱中并发执行。
   - 多账号同时生图、生视频、流式对话零互相阻塞，Cookie 与 Session 100% 隔离绝不串扰。
   - 内置智能账号冲突调度器，同账号自动互斥防踩踏，多账号自动并行跑满。
-  - 可通过 `MUSE2API_CONCURRENCY` 随机器性能灵活调大并发上限（默认 2 并发）。
+  - 可通过 `MUSE2API_CONCURRENCY` 随机器性能灵活调大并发上限（本 fork 默认 1 并发）。
 - 🔄 **多账号池与热连接亲和调度**
   - 支持导入无上限的 Muse 账号矩阵。
   - 基于热连接亲和（Warm-Tab Affinity）与 LRU 策略智能分发，兼顾 2 秒级极速响应与多号均衡消耗。
@@ -226,7 +216,7 @@ Extension 1.0.3 requires a manual reload in every browser profile. Update checks
 - **管理页不要用 `?key=` 打开。** 直接开 `/admin`，在页面的 API Key 输入框里粘贴即可（保存在本机浏览器）。带 `?key=` 的地址会原样写进 uvicorn 访问日志（journald / `docker logs`）、反代日志和浏览器历史。
 - **参考图是本服务自己生成的媒体时，用 data URL 传。** 参考图 URL 只允许公网地址（防 SSRF），所以把 `http://127.0.0.1:18610/v1/media/xxx.webp` 或内网地址当 `image_url` 传给 `/v1/videos` 会被拒绝。先下载再转成 `data:image/webp;base64,...` 传；只有可信的单用户部署才考虑 `MUSE2API_REF_IMAGE_PRIVATE_FETCH=1`。
 - **`POST /v1/images/tasks` 返回 HTTP 202 是正常受理**，按下文「v1.5.2」一节轮询；`POST /v1/videos` 返回 200 和 `status: queued`，同样轮询 `GET /v1/videos/{id}`。
-- **并发要按账号数和内存定。** 没设置 `MUSE2API_CONCURRENCY` 时 `config.py` 的默认值是 8（`.env.example` 写的是 2）。每次对话或生成都要独占一个账号，所以只有一个账号时并发设多少都是串行，调大只会多占内存。2 GB 机器上服务（含 Chromium）空闲约 600 MB，对话 + 生图 + 文生视频一轮峰值约 870 MB：建议设为 `1`，加 swap，并在 systemd 里设 `OOMScoreAdjust=600`、`MemoryHigh=`（内存紧张时先回收、必要时先杀本服务，而不是 sshd 等关键进程）。
+- **并发要按账号数和内存定。** 没设置 `MUSE2API_CONCURRENCY` 时本 fork `config.py` 的默认值是 1（`.env.example` 同为 1；上游默认 8）。每次对话或生成都要独占一个账号，所以只有一个账号时并发设多少都是串行，调大只会多占内存。2 GB 机器上服务（含 Chromium）空闲约 600 MB，对话 + 生图 + 文生视频一轮峰值约 870 MB：建议设为 `1`，加 swap，并在 systemd 里设 `OOMScoreAdjust=600`、`MemoryHigh=`（内存紧张时先回收、必要时先杀本服务，而不是 sshd 等关键进程）。
 - **锁定版本部署时设 `MUSE2API_MANAGED_DEPLOYMENT=1`**：管理页的一键升级会拒绝执行（409），升级改为人工 `git checkout <commit>`、读 diff、重启。
 - **`usage` 恒为 0**：muse.ai 网页不返回 token 数。需要计量时在网关侧按请求计数，或定期读 `POST /admin/accounts/{id}/quota` 的周额度百分比（约 8 秒，会占用生成锁，别频繁调）。
 
@@ -479,23 +469,19 @@ curl -X POST "http://localhost:18610/v1/images/edits" \
     -H "Content-Type: application/json" \
     -d '{
       "prompt": "金色的枫叶在微风中轻盈飘落，阳光穿透树梢",
-      "duration": 20,
-      "aspect_ratio": "16:9"
+      "duration": 5,
+      "size": "16:9"
     }'
   ```
   返回任务 ID：`{"id": "task_xyz789", "status": "queued"}`
 
-  - `duration`：4–30 秒（Muse Video 2 单段上限 30 秒，超出自动收紧到边界；官方建议约 10 秒质量最好，13–29 秒一条出比拆段效果好）。
-  - `aspect_ratio`（或 `size`）：`21:9` / `16:9` / `4:3` / `1:1` / `3:4` / `9:16`，`1280x720` 这类像素尺寸按最接近的比例处理。
-  - `model`：`muse-video` 或 `muse-video-2.0`（同一条网页通道）。
-
-  多图参考视频在同一个请求中使用有序的 `images` 数组（参考视频 / 音频见下方「参考素材」一节）；提示词里可以用 `@Image1`、`@Image2` 指代第几张图：
+  多图参考视频在同一个请求中使用有序的 `images` 数组；这里支持的是多张图片作为视频参考，不支持上传视频文件作为参考：
   ```bash
   curl -X POST "http://localhost:18610/v1/videos" \
     -H "Authorization: Bearer m2a_your_secret_key" \
     -H "Content-Type: application/json" \
     -d '{
-      "prompt": "@Image1 的主体在 @Image2 的场景与配色中运动",
+      "prompt": "让第一张图的主体在第二张图的场景与配色中运动",
       "images": [
         {"url": "https://example.com/start.png"},
         {"url": "https://example.com/style.png"}
@@ -551,19 +537,6 @@ curl -X POST "http://localhost:18610/v1/images/edits" \
 - 类型取 Data URL / 响应头 / multipart 声明的 MIME；声明为空或 `application/octet-stream` 时按文件头识别。
 - `/v1/images/edits` 的 multipart 可重复提交 `image`、`video`、`audio`、`file` 字段。
 - 视频任务若第一个素材是图片，以它作为主要起始画面；成品绝不会是本次上传的素材本身（按内容哈希排除）。
-- 提示词可用官方写法 `@Image1` / `@Video1` / `@Audio1`（按类型、按上传顺序编号），旧写法 `[图1]` / `[视频1]` / `[音频1]` 同样可用。
-- `/v1/videos` 的 `video_mode`：`edit` = 按要求修改参考视频、不续拍（参考视频自动排到第一个附件）；`extend` = 接着参考视频结尾往下拍；不填时按提示词理解。
-
-```bash
-curl -X POST "http://localhost:18610/v1/videos"   -H "Authorization: Bearer m2a_your_secret_key"   -H "Content-Type: application/json"   -d '{
-    "prompt": "把 @Video1 里跳舞的女人换成 @Image1 里的男孩，动作和场景不变",
-    "videos": [{"url": "https://example.com/dance.mp4"}],
-    "images": [{"url": "https://example.com/boy.jpg"}],
-    "video_mode": "edit",
-    "duration": 5,
-    "aspect_ratio": "9:16"
-  }'
-```
 
 ```bash
 curl -X POST "http://localhost:18610/v1/videos"   -H "Authorization: Bearer m2a_your_secret_key"   -H "Content-Type: application/json"   -d '{
@@ -584,12 +557,12 @@ Nginx 反代需把 `client_max_body_size` 调到 200M 左右，否则大素材�
 | 变量名 | 默认值 | 作用与说明 |
 |---|---|---|
 | `MUSE2API_KEY` | 自动生成 | 管理控制台与 API 鉴权密钥（以 `m2a_` 开头） |
-| `MUSE2API_HOST` | `127.0.0.1` | 监听 IP（Docker 内建议 `0.0.0.0`） |
+| `MUSE2API_HOST` | `0.0.0.0` | 监听 IP（本 fork 默认 `0.0.0.0`，监听所有网卡；仅本机使用请设回 `127.0.0.1`） |
 | `MUSE2API_PORT` | `18610` | 服务运行端口 |
 | `MUSE2API_PUBLIC_BASE` | `空` | 对外完整 URL 前缀，留空时前端自动识别访问来源 |
 | `MUSE2API_CHROMIUM` | `chromium` | 浏览器可执行程序完整路径 |
 | `MUSE2API_CDP_PORT` | `19210` | 内部 CDP 调试通信端口 |
-| `MUSE2API_CONCURRENCY` | `2` | 最大并发生成任务数（支持随服务器资源自由调高，默认 2） |
+| `MUSE2API_CONCURRENCY` | `1` | 最大并发生成任务数（本 fork 默认 1；上游默认值不同） |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 生图超时上限（秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 生视频超时上限（秒） |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 对话生成超时上限（秒） |

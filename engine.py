@@ -42,16 +42,19 @@ log = logging.getLogger("muse2api")
 
 def _effective_first_token_timeout(cfg_value, total_timeout) -> float:
     """首字等待上限：配置值最少 5s，且不超过本次对话总超时。"""
-    raw = 90.0 if cfg_value is None else float(cfg_value)
+    try:
+        raw = 90.0 if cfg_value is None else float(cfg_value)
+    except (TypeError, ValueError):
+        raw = 90.0
     if not math.isfinite(raw):
         raw = 90.0
     raw = max(5.0, raw)
     try:
         total = float(total_timeout)
     except (TypeError, ValueError):
-        total = 300.0
+        total = 0.0
     if not math.isfinite(total) or total <= 0:
-        total = 300.0
+        return 0.0
     return min(raw, total)
 
 
