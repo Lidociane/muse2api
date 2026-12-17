@@ -127,6 +127,8 @@ class Config:
     image_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_IMAGE_TIMEOUT", "240")))
     video_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_VIDEO_TIMEOUT", "600")))
     chat_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_CHAT_TIMEOUT", "300")))
+    # Muse 网页助手（含后台检索）吐首字可能较慢；40s 太紧，默认放宽到 90s（自控可调）
+    first_token_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_FIRST_TOKEN_TIMEOUT", "90")))
     # 保守默认：单并发，避免多任务并行触发上游风控。
     max_concurrency: int = field(default_factory=lambda: max(1, int(_env("MUSE2API_CONCURRENCY", "1"))))
 

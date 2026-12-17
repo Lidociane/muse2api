@@ -2300,7 +2300,9 @@ class MuseEngine:
 
         t_sent = time.time()
         deadline = t_sent + timeout
-        first_token_deadline = min(deadline, t_sent + 40.0)
+        _raw_first = getattr(self.cfg, "first_token_timeout", None)
+        first_token_timeout = 40.0 if _raw_first is None else max(5.0, float(_raw_first))
+        first_token_deadline = min(deadline, t_sent + first_token_timeout)
         sent, last, stable = "", None, 0
         got_first = False
 
