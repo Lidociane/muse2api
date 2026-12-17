@@ -2305,6 +2305,9 @@ class MuseEngine:
         # 首字等待不能超过本次对话的总超时
         first_token_timeout = min(first_token_timeout, float(timeout))
         first_token_deadline = min(deadline, t_sent + first_token_timeout)
+        # 「Still sending / Connecting...」是云端 VM 卡死提示：允许慢检索后再判，且每秒只探一次页面
+        vm_connect_limit = max(14.0, first_token_timeout * 0.75)
+        last_vm_probe = 0.0
         sent, last, stable = "", None, 0
         got_first = False
 
@@ -2315,12 +2318,15 @@ class MuseEngine:
             time.sleep(0.06)
             cnt, cur, has_stop = self._poll_chat()
             if not cur or (cnt <= base_agent and cur == base_text):
-                if time.time() - t_sent > 14.0:
+                now = time.time()
+                if now - t_sent > vm_connect_limit and now - last_vm_probe >= 1.0:
+                    last_vm_probe = now
                     try:
                         tail = self.page.js("document.body.innerText.slice(-500)") or ""
                     except Exception:
                         tail = ""
                     if "Still sending" in tail or "Connecting..." in tail:
+                        log.warning("云端 VM 连接卡住 (Still sending)，已等待 %.1fs", now - t_sent)
                         raise MuseGenerationError("云端 VM 连接超时 (Still sending)")
                 continue
 
@@ -2333,7 +2339,10 @@ class MuseEngine:
                 break
 
         if not got_first:
+            log.warning("等待助手首字响应超时：已等待 %.1fs（上限 %.1fs）",
+                        time.time() - t_sent, first_token_timeout)
             raise MuseGenerationError("等待助手首字响应超时")
+        log.info("助手首字耗时 %.1fs（上限 %.1fs）", time.time() - t_sent, first_token_timeout)
 
         # 2. 持续捕获增量文本
         while time.time() < deadline:
